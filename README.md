@@ -41,6 +41,7 @@ statique convient ; avec GitHub Pages : *Settings → Pages → Deploy from a br
 | `assets/head.glb` | Modèle 3D : 195 structures, environ 589 000 triangles, 4 Mo |
 | | Sur un hébergement qui ne sert pas les `.glb`, encoder le fichier en base64 dans un `.txt` et l'indiquer par `data-model="…"` sur le `<canvas id="scene">` |
 | `vendor/three/` | three.js r170 (licence MIT) |
+| `vendor/fonts/` | Polices IBM Plex Sans, IBM Plex Mono et Spectral, hébergées avec le site (licence SIL OFL 1.1) |
 | `tools/` | Script qui reconstruit le modèle à partir des maillages d'origine |
 
 ## Sources et limites
