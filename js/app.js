@@ -19,6 +19,8 @@ const tooltip = $('#tooltip');
 const detail = $('#detail');
 const labelsBox = $('#labels');
 const leaders = $('#leaders');
+const toolbar = $('.toolbar');
+const announcer = $('#announce');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const narrow = window.matchMedia('(max-width: 820px)');
 
@@ -41,6 +43,22 @@ const KIND_LABEL = {
   os: 'Os', dent: 'Dent', cartilage: 'Cartilage', fascia: 'Aponévrose', oeil: 'Œil',
   levres: 'Repère', gencive: 'Gencive', repere: 'Repère', peau: 'Peau',
 };
+
+/** Annonce un changement aux lecteurs d'écran (zone aria-live). */
+let announceTimer = 0;
+function announce(text) {
+  clearTimeout(announceTimer);
+  announcer.textContent = '';
+  // vidée puis remplie : un même message répété est annoncé de nouveau
+  announceTimer = setTimeout(() => { announcer.textContent = text; }, 60);
+}
+
+/** Nom latin, marqué comme tel pour la synthèse vocale. */
+function latin(text) {
+  const n = el('span', 'la', text);
+  n.lang = 'la';
+  return n;
+}
 
 /** Émotions dans lesquelles un muscle intervient. */
 function emotionsOf(muscleId) {
@@ -491,7 +509,7 @@ function layoutLabels() {
   }
   // colonne de droite, sans chevauchement, dans l'ordre vertical des ancres
   placed.sort((a, b) => a.ay - b.ay);
-  const gap = 6, top = 64, bottom = H - 14;
+  const gap = 6, top = toolbar.offsetTop + toolbar.offsetHeight + 12, bottom = H - 14;
   let y = top;
   for (const p of placed) { p.y = Math.max(p.ay - p.it.h / 2, y); y = p.y + p.it.h + gap; }
   let limit = bottom;
@@ -517,13 +535,30 @@ function layoutLabels() {
 
 // ──────────────────────────── Interface ──────────────────────────────
 
+// bouton qui a ouvert la fiche, pour y rendre le focus à la fermeture
+let returnFocus = null;
+
 function select(key, { focus = false } = {}) {
+  const prev = state.sel;
   state.sel = key && entriesByKey.has(key) ? key : null;
   state.preview = null;
+  if (state.sel) {
+    const from = document.activeElement;
+    returnFocus = from && from.tagName === 'BUTTON' && !detail.contains(from) ? from : null;
+  }
   renderDetail();
   markRows();
   applyState();
+  if (state.sel && state.sel !== prev) announce(`${entriesByKey.get(state.sel)[0].fr} : fiche ouverte`);
   if (focus && state.sel) frame(entriesByKey.get(state.sel));
+}
+
+function closeDetail() {
+  const back = returnFocus;
+  returnFocus = null;
+  select(null);
+  announce('Fiche fermée');
+  if (back && back.isConnected && back.getClientRects().length) back.focus();
 }
 
 function setPreview(key) {
@@ -541,6 +576,13 @@ function setEmotion(id, { focus = true } = {}) {
   renderDetail();
   markRows();
   applyState();
+  const emotion = emotionById.get(state.emotion);
+  if (emotion) {
+    const n = rolesOf(emotion).size;
+    announce(`${emotion.fr} : ${n} muscle${n > 1 ? 's' : ''} en jeu, détaillés dans le panneau`);
+  } else {
+    announce('Aucune émotion sélectionnée');
+  }
   try { history.replaceState(null, '', state.emotion ? `#${state.emotion}` : location.pathname + location.search); } catch { /* aperçu sans historique */ }
   if (state.emotion && focus) flyTo(FACE_TARGET.clone(), new THREE.Vector3(0.3, 0.07, 1), fitDistance(14.5));
 }
@@ -555,7 +597,7 @@ function muscleButton(m, extraClass) {
   const b = el('button', `muscle-link ${extraClass || ''}`);
   b.type = 'button';
   b.dataset.key = m.id;
-  b.append(el('span', 'fr', m.fr), el('span', 'la', m.la));
+  b.append(el('span', 'fr', m.fr), latin(m.la));
   b.addEventListener('click', () => select(m.id, { focus: true }));
   b.addEventListener('pointerenter', () => setPreview(m.id));
   b.addEventListener('pointerleave', () => setPreview(null));
@@ -636,9 +678,11 @@ function buildMuscleList() {
     }
     box.append(section);
   }
+  let searchTimer = 0;
   $('#search').addEventListener('input', (ev) => {
     const q = ev.target.value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     let any = false;
+    let total = 0;
     for (const section of box.querySelectorAll('.group')) {
       let shown = 0;
       for (const b of section.querySelectorAll('.row')) {
@@ -648,8 +692,15 @@ function buildMuscleList() {
       }
       section.hidden = shown === 0;
       any = any || shown > 0;
+      total += shown;
     }
     $('#no-result').hidden = any;
+    // annonce le résultat une fois la saisie posée, pas à chaque lettre
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (!q) announce('Tous les muscles affichés');
+      else announce(total ? `${total} muscle${total > 1 ? 's' : ''} trouvé${total > 1 ? 's' : ''}` : 'Aucun muscle ne correspond à cette recherche');
+    }, 500);
   });
 }
 
@@ -703,8 +754,14 @@ function renderDetail() {
     for (const e of emos) {
       const b = el('button', 'emo-chip', e.fr);
       b.type = 'button';
+      b.dataset.id = e.id;
       b.setAttribute('aria-pressed', String(e.id === state.emotion));
-      b.addEventListener('click', () => setEmotion(e.id));
+      b.addEventListener('click', () => {
+        setEmotion(e.id);
+        // la fiche vient d'être reconstruite : le focus revient sur la même puce
+        const again = detail.querySelector(`.emo-chip[data-id="${e.id}"]`);
+        if (again) again.focus();
+      });
       wrap.append(b);
     }
     body.append(wrap);
@@ -726,10 +783,10 @@ function bindToolbar() {
       applyState();
     });
   }
-  $('#detail-close').addEventListener('click', () => select(null));
+  $('#detail-close').addEventListener('click', closeDetail);
   $('#detail-focus').addEventListener('click', () => state.sel && frame(entriesByKey.get(state.sel)));
   window.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.sel) select(null);
+    if (ev.key === 'Escape' && state.sel) closeDetail();
   });
   window.addEventListener('hashchange', () => {
     const id = decodeURIComponent(location.hash.slice(1));
